@@ -936,6 +936,7 @@ function generateToshibaGuide(config: BuildConfig): string {
 
 function generateReadme(config: BuildConfig): string {
   const metrics = calculateMetrics(config);
+  const canAutoFetchRetail = config.workflow.autoFetchOfficialFido && config.edition === 'pro-22h2';
   return `# ${config.projectName}
 
 حزمة سكربتات جاهزة لبناء واختبار نسخة **Windows 10 Lite** خفيفة ومدعومة بتحديثات مايكروسوفت، مخصصة للابتوب **Toshiba Satellite L735 (Core i5 الجيل الثاني)** مع قرص **Crucial 480GB SATA SSD**.
@@ -960,7 +961,7 @@ function generateReadme(config: BuildConfig): string {
    git push -u origin main
    \`\`\`
 2. ادخل إلى تبويب **Actions** في GitHub واختر **Build & Test Windows 10 Lite (Toshiba L735)** ثم اضغط **Run workflow**.
-3. ${config.workflow.autoFetchOfficialFido ? `عند ترك رابط الـ ISO فارغاً، يحاول سكربت \`scripts/fetch-official-iso.ps1\` جلب نسخة **Windows 10 22H2** الرسمية تلقائياً من مايكروسوفت عبر **pbatard/Fido**. أما إذا كنت تريد بناء **IoT LTSC 2021** تحديداً، فحمّلها من Microsoft Evaluation Center / VLSC وضع رابطها في Secret باسم \`${config.workflow.isoSecretName}\`.` : `أضف Secret باسم \`${config.workflow.isoSecretName}\` يحتوي رابط تحميل رسمي لنسخة \`${metrics.edition.name}\` قبل تشغيل البناء.`}
+3. ${canAutoFetchRetail ? `عند ترك رابط الـ ISO فارغاً، يحاول سكربت \`scripts/fetch-official-iso.ps1\` جلب نسخة **Windows 10 22H2 Pro** الرسمية تلقائياً عبر **pbatard/Fido**. يمكن تحديد \`image_index\` يدوياً عند وجود أكثر من صورة مطابقة.` : `الإصدار المحدد **${metrics.edition.name}** يحتاج إلى ISO رسمي مطابق؛ أضف رابط تحميله إلى Secret باسم \`${config.workflow.isoSecretName}\` أو مرّره عند تشغيل Workflow. رقم \`image_index\` يساوي 0 للاختيار التلقائي حسب الإصدار أو قيمة صريحة لتحديد صورة.`}
 4. بعد انتهاء التشغيل ستجد ملف الـ ISO البوتابل (بوضع **Legacy BIOS / MBR**) + لقطة شاشة إقلاع **QEMU** جاهزة للتحميل من **Artifacts**.
 
 ## تنبيه قانوني
