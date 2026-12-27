@@ -156,10 +156,10 @@ if ($ImageIndex -le 0) {
         Write-Host "[INFO] Auto-selected source image index $ImageIndex ($($matches[0].ImageName))." -ForegroundColor Green
     } elseif ($matches.Count -gt 1) {
         $choices = $matches | Select-Object ImageIndex, ImageName, EditionId | Format-Table -AutoSize | Out-String
-        throw "More than one source image matches target '$targetHint'. Set -ImageIndex manually. Matching images:`n$choices"
+        throw "More than one source image matches target '$targetHint'. Set -ImageIndex manually. Matching images: $([Environment]::NewLine)$choices"
     } else {
         $choices = $availableImages | Select-Object ImageIndex, ImageName, EditionId | Format-Table -AutoSize | Out-String
-        throw "No source image matches target '$targetHint'. The Fido retail ISO is not an LTSC source. Supply an official ISO for the selected edition or set -ImageIndex manually. Available images:`n$choices"
+        throw "No source image matches target '$targetHint'. The Fido retail ISO is not an LTSC source. Supply an official ISO for the selected edition or set -ImageIndex manually. Available images: $([Environment]::NewLine)$choices"
     }
 }
 $WorkingWim = Join-Path $WorkDir 'install.wim'
