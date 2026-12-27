@@ -1,0 +1,121 @@
+name: Build NasmeOS Lite ISO
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build-win10-lite.ps1"
+      - ".github/workflows/build-lite-iso.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/build-win10-lite.ps1"
+      - ".github/workflows/build-lite-iso.yml"
+  workflow_dispatch:
+    inputs:
+      iso_download_url:
+        description: "Direct URL to an official Windows ISO you are licensed to use (or configure WIN10_ISO_URL secret)"
+        required: false
+        type: string
+      image_index:
+        description: "Image index inside source ISO; 0 auto-matches Edition hint"
+        required: false
+        default: 0
+        type: number
+      edition_hint:
+        description: "Image name/EditionId hint used for automatic matching"
+        required: false
+        default: "Windows 10 IoT Enterprise LTSC"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-script:
+    name: Parse PowerShell builder
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Parse build script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts/build-win10-lite.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          Write-Host '[OK] PowerShell builder parses without syntax errors.'
+
+  build-iso:
+    name: Build bootable Windows Lite ISO
+    needs: validate-script
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve source ISO URL
+        shell: pwsh
+        env:
+          INPUT_ISO_URL: ${{ github.event.inputs.iso_download_url }}
+          SECRET_ISO_URL: ${{ secrets.WIN10_ISO_URL }}
+        run: |
+          $url = if ($env:INPUT_ISO_URL) { $env:INPUT_ISO_URL } else { $env:SECRET_ISO_URL }
+          if (-not $url) {
+            throw 'Provide an official ISO URL in workflow_dispatch or add the WIN10_ISO_URL repository secret.'
+          }
+          "SOURCE_ISO_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Download official source ISO
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'windows-source.iso'
+          Write-Host 'Downloading the source ISO. This may take a while for multi-GB files.'
+          Invoke-WebRequest -Uri $env:SOURCE_ISO_URL -OutFile $source
+          $size = (Get-Item $source).Length
+          if ($size -lt 1GB) { throw "Downloaded file is under 1 GB; it may not be a full Windows ISO ($size bytes)." }
+          "SOURCE_ISO_PATH=$source" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-FileHash $source -Algorithm SHA256 | Format-List
+
+      - name: Install oscdimg from Windows ADK package
+        shell: pwsh
+        run: |
+          if (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) {
+            choco install windows-adk-oscdimg -y --no-progress
+          }
+          if (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) {
+            $found = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools' -Filter oscdimg.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $found.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append }
+          }
+          if (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) { throw 'oscdimg.exe is still unavailable after ADK installation.' }
+
+      - name: Build Windows Lite ISO
+        shell: pwsh
+        env:
+          IMAGE_INDEX_INPUT: ${{ github.event.inputs.image_index }}
+          EDITION_HINT_INPUT: ${{ github.event.inputs.edition_hint }}
+        run: |
+          $index = if ($env:IMAGE_INDEX_INPUT) { [int]$env:IMAGE_INDEX_INPUT } else { 0 }
+          $hint = if ($env:EDITION_HINT_INPUT) { $env:EDITION_HINT_INPUT } else { 'Windows 10 IoT Enterprise LTSC' }
+          $output = Join-Path $env:RUNNER_TEMP 'NasmeOS-Lite.iso'
+          ./scripts/build-win10-lite.ps1 -SourceIsoPath $env:SOURCE_ISO_PATH -OutputIso $output -ImageIndex $index -EditionHint $hint
+          if (-not (Test-Path $output)) { throw 'Builder did not create an ISO file.' }
+          Get-FileHash $output -Algorithm SHA256 | Format-List
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NasmeOS-Lite-ISO
+          path: ${{ runner.temp }}/NasmeOS-Lite.iso
+          if-no-files-found: error
+          retention-days: 5
