@@ -1,0 +1,6 @@
+{
+  "name": "نواة لايت — Win10 Lite Builder",
+  "description": "منصة عربية لتصميم وتوليد سكربتات ويندوز 10 لايت مدعوم بتحديثات مايكروسوفت مع WSL ولينكس خفيف واختبار جيت هوب أكشنز للابتوب Toshiba Satellite L735.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
