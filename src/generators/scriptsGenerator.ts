@@ -95,7 +95,7 @@ param(
     [string]$OutputIso = "$PSScriptRoot\\out\\${config.projectName}.iso",
 
     [Parameter(Mandatory = $false)]
-    [int]$ImageIndex = 1,
+    [int]$ImageIndex = 0,
 
     [Parameter(Mandatory = $false)]
     [string]$DriversDir = "$PSScriptRoot\\drivers"
@@ -144,9 +144,28 @@ $InstallFile = if (Test-Path (Join-Path $SourcesDir 'install.wim')) {
     throw "Could not find install.wim or install.esd in $SourcesDir"
 }
 
+$targetHint = '${edition.imageIndexHint}'
+if ($ImageIndex -le 0) {
+    $availableImages = @(Get-WindowsImage -ImagePath "$InstallFile")
+    $matches = @($availableImages | Where-Object { $_.ImageName -eq $targetHint })
+    if ($matches.Count -eq 0) {
+        $matches = @($availableImages | Where-Object { $_.ImageName -like "*$targetHint*" -or $_.EditionId -like "*$targetHint*" })
+    }
+    if ($matches.Count -eq 1) {
+        $ImageIndex = [int]$matches[0].ImageIndex
+        Write-Host "[INFO] Auto-selected source image index $ImageIndex ($($matches[0].ImageName))." -ForegroundColor Green
+    } elseif ($matches.Count -gt 1) {
+        $choices = $matches | Select-Object ImageIndex, ImageName, EditionId | Format-Table -AutoSize | Out-String
+        throw "More than one source image matches target '$targetHint'. Set -ImageIndex manually. Matching images:`n$choices"
+    } else {
+        $choices = $availableImages | Select-Object ImageIndex, ImageName, EditionId | Format-Table -AutoSize | Out-String
+        throw "No source image matches target '$targetHint'. The Fido retail ISO is not an LTSC source. Supply an official ISO for the selected edition or set -ImageIndex manually. Available images:`n$choices"
+    }
+}
 $WorkingWim = Join-Path $WorkDir 'install.wim'
 Write-Host "[2/8] Exporting index $ImageIndex (${edition.name}) to working WIM..." -ForegroundColor Cyan
 dism /Export-Image /SourceImageFile:"$InstallFile" /SourceIndex:$ImageIndex /DestinationImageFile:"$WorkingWim" /Compress:max /CheckIntegrity
+if ($LASTEXITCODE -ne 0) { throw "DISM Export-Image failed with exit code $LASTEXITCODE." }
 
 Write-Host "[3/8] Mounting install.wim offline..." -ForegroundColor Cyan
 dism /Mount-Image /ImageFile:"$WorkingWim" /Index:1 /MountDir:"$MountDir"
@@ -673,7 +692,7 @@ function generateWorkflowYaml(config: BuildConfig): string {
   }
   if (wf.triggerDispatch) {
     triggers.push(
-      `  workflow_dispatch:\n    inputs:\n      iso_download_url:\n        description: "Optional legal Win10 ISO URL (leave empty to use secret ${wf.isoSecretName})"\n        required: false\n        type: string`,
+      `  workflow_dispatch:\n    inputs:\n      iso_download_url:\n        description: "Direct download URL for an official ISO matching the selected edition (or use secret ${wf.isoSecretName})"\n        required: false\n        type: string\n      image_index:\n        description: "Source image index (0 = auto-match selected edition)"\n        required: false\n        default: 0\n        type: number`,
     );
   }
   if (wf.triggerWeekly) {
@@ -751,18 +770,19 @@ ${wf.enableWindowsBuildJob ? `  build-iso-windows:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fetch official Windows 10 ISO (Custom URL / Secret${wf.autoFetchOfficialFido ? ' or Microsoft via Fido' : ''})
+      - name: Fetch official Windows 10 ISO (Custom URL / Secret${(wf.autoFetchOfficialFido && config.edition === 'pro-22h2') ? ' or Microsoft via Fido' : ''})
         shell: pwsh
         env:
           SECRET_ISO_URL: \${{ secrets.${wf.isoSecretName} }}
           INPUT_ISO_URL: \${{ github.event.inputs.iso_download_url }}
+          IMAGE_INDEX_INPUT: \${{ github.event.inputs.image_index }}
         run: |
           $url = if ($env:INPUT_ISO_URL) { $env:INPUT_ISO_URL } else { $env:SECRET_ISO_URL }
           $targetIso = "$env:RUNNER_TEMP\\src\\win10-source.iso"
           if ($url) {
             ./scripts/fetch-official-iso.ps1 -CustomUrl $url -OutputPath $targetIso
             "HAS_ISO=true" | Out-File -FilePath $env:GITHUB_ENV -Append
-          }${wf.autoFetchOfficialFido ? ` else {
+          }${(wf.autoFetchOfficialFido && config.edition === 'pro-22h2') ? ` else {
             Write-Host "No custom URL supplied — attempting automatic fetch of official Windows 10 22H2 via pbatard/Fido..."
             try {
               ./scripts/fetch-official-iso.ps1 -OutputPath $targetIso
@@ -772,8 +792,7 @@ ${wf.enableWindowsBuildJob ? `  build-iso-windows:
               "HAS_ISO=false" | Out-File -FilePath $env:GITHUB_ENV -Append
             }
           }` : ` else {
-            Write-Host "No ISO URL provided. Skipping build and running validation summary only."
-            "HAS_ISO=false" | Out-File -FilePath $env:GITHUB_ENV -Append
+            throw "No ISO URL was supplied. The selected LTSC edition requires a matching official ISO URL or the configured GitHub secret '${wf.isoSecretName}'."
           }`}
 
       - name: Install Windows ADK oscdimg (if needed)
@@ -788,7 +807,9 @@ ${wf.enableWindowsBuildJob ? `  build-iso-windows:
         if: env.HAS_ISO == 'true'
         shell: pwsh
         run: |
-          ./scripts/build-win10-lite.ps1 -SourceIsoPath "$env:RUNNER_TEMP\\src\\win10-source.iso" -OutputIso "$env:RUNNER_TEMP\\${config.projectName}.iso"
+          $index = if ($env:IMAGE_INDEX_INPUT) { [int]$env:IMAGE_INDEX_INPUT } else { 0 }
+          ./scripts/build-win10-lite.ps1 -SourceIsoPath "$env:RUNNER_TEMP\\src\\win10-source.iso" -ImageIndex $index -OutputIso "$env:RUNNER_TEMP\\${config.projectName}.iso"
+          if ($LASTEXITCODE -ne 0) { throw "ISO build script failed with exit code $LASTEXITCODE." }
           Get-FileHash "$env:RUNNER_TEMP\\${config.projectName}.iso" -Algorithm SHA256 | Format-List
 
       - name: Upload built ISO artifact
